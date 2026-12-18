@@ -90,6 +90,31 @@ spec:
                                 description: |-
                                   ExistingPublicIPID references a pre-existing public IP to attach to the managed LB.
                                   If omitted, a new public IP is auto-created alongside the LB.
+                                  Not allowed for an Internal load balancer.
+                                type: string
+                              frontendIPFamily:
+                                description: |-
+                                  FrontendIPFamily selects the internal endpoint family. Defaults to IPv4
+                                  except on IPv6-only clusters. Use IPv6-only frontend subnets to avoid IPv4 allocation.
+                                enum:
+                                - IPv4
+                                - IPv6
+                                type: string
+                              frontendNetwork:
+                                additionalProperties:
+                                  type: string
+                                description: |-
+                                  FrontendNetwork maps every failure domain to a frontend subnet in the cluster VPC.
+                                  Defaults to the backend subnets. Internal only and immutable.
+                                type: object
+                              scheme:
+                                description: |-
+                                  Scheme defaults to External and cannot change after cluster creation.
+                                  Internal requires vpcRef. The endpoint uses the address of the first zone
+                                  in lexicographic order.
+                                enum:
+                                - External
+                                - Internal
                                 type: string
                             type: object
                         type: object
@@ -191,7 +216,7 @@ spec:
                               When "dual-stack", VMs and pods get both IPv4 and IPv6 addresses.
                               When "ipv6-only", VMs get only IPv6 addresses; the LB uses
                               ipProtocolSelection to reach backends over IPv6.
-                              The control plane endpoint (load balancer frontend) is always IPv4.
+                              Internal load balancers can expose an IPv6 control plane endpoint.
                               Defaults to "dual-stack" if not specified.
                             enum:
                             - ipv4-only

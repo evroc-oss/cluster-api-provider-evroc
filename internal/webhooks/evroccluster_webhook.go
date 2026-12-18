@@ -6,8 +6,10 @@ package webhooks
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	infrav1 "github.com/evroc-oss/cluster-api-provider-evroc/api/v1beta1"
@@ -183,6 +185,22 @@ func (v *EvrocClusterValidator) ValidateUpdate(_ context.Context, oldObj, newObj
 		))
 	}
 
+	oldLB := oldCluster.Spec.ControlPlaneConfig.GetLoadBalancer()
+	newLB := r.Spec.ControlPlaneConfig.GetLoadBalancer()
+	lbPath := field.NewPath("spec", "controlPlaneConfig", "loadBalancer")
+	if oldLB.GetScheme() != newLB.GetScheme() {
+		allErrs = append(allErrs, field.Forbidden(lbPath.Child("scheme"), "scheme is immutable"))
+	}
+	if oldLB == nil {
+		oldLB = &infrav1.LoadBalancerConfig{}
+	}
+	if newLB == nil {
+		newLB = &infrav1.LoadBalancerConfig{}
+	}
+	if !maps.Equal(oldLB.FrontendNetwork, newLB.FrontendNetwork) || oldLB.FrontendIPFamily != newLB.FrontendIPFamily {
+		allErrs = append(allErrs, field.Forbidden(lbPath, "frontendNetwork and frontendIPFamily are immutable"))
+	}
+
 	// FailureDomains: block removal of existing zones. Adding zones is fine,
 	// but removing one that may already host VMs would orphan those machines.
 	newZones := make(map[string]bool, len(r.Spec.FailureDomains))
@@ -195,6 +213,19 @@ func (v *EvrocClusterValidator) ValidateUpdate(_ context.Context, oldObj, newObj
 				field.NewPath("spec", "failureDomains"),
 				fmt.Sprintf("cannot remove failure domain %q: existing VMs may be running in it", z),
 			))
+		}
+	}
+
+	// An internal load balancer cannot gain zones, and nodes in a zone it does
+	// not cover cannot reach the endpoint.
+	if oldCluster.ShouldManageControlPlaneEndpoint() && oldLB.GetScheme() == infrav1.LoadBalancerSchemeInternal {
+		for _, z := range r.Spec.FailureDomains {
+			if !slices.Contains(oldCluster.Spec.FailureDomains, z) {
+				allErrs = append(allErrs, field.Forbidden(
+					field.NewPath("spec", "failureDomains"),
+					fmt.Sprintf("cannot add failure domain %q: the zones of an internal load balancer are fixed at cluster creation", z),
+				))
+			}
 		}
 	}
 
@@ -411,6 +442,43 @@ func validateEvrocCluster(c *infrav1.EvrocCluster) (admission.Warnings, error) {
 			if _, ok := c.Spec.Network.SubnetRefs[zone]; !ok {
 				warnings = append(warnings, fmt.Sprintf("failure domain %q has no entry in subnetRefs; VMs in this zone will use the default subnet", zone))
 			}
+		}
+	}
+
+	if cfg := c.Spec.ControlPlaneConfig.GetLoadBalancer(); cfg != nil {
+		path := field.NewPath("spec", "controlPlaneConfig", "loadBalancer")
+		if cfg.Scheme != infrav1.LoadBalancerSchemeInternal && (cfg.FrontendNetwork != nil || cfg.FrontendIPFamily != "") {
+			allErrs = append(allErrs, field.Forbidden(path, "frontend settings require an internal load balancer"))
+		}
+		if front := cfg.FrontendNetwork; front != nil {
+			valid := len(front) == len(c.Spec.FailureDomains)
+			for _, z := range c.Spec.FailureDomains {
+				valid = valid && front[z] != ""
+			}
+			if !valid {
+				allErrs = append(allErrs, field.Invalid(path.Child("frontendNetwork"), front, "provide one subnet per failure domain"))
+			}
+		}
+		stack := c.Spec.Network.StackType
+		if stack != nil && ((*stack == "ipv4-only" && cfg.FrontendIPFamily == "IPv6") ||
+			(*stack == "ipv6-only" && cfg.FrontendIPFamily == "IPv4")) {
+			allErrs = append(allErrs, field.Invalid(path.Child("frontendIPFamily"), cfg.FrontendIPFamily, "incompatible with cluster stack type"))
+		}
+	}
+	if lbCfg := c.Spec.ControlPlaneConfig.GetLoadBalancer(); lbCfg != nil && c.ShouldManageControlPlaneEndpoint() &&
+		lbCfg.Scheme == infrav1.LoadBalancerSchemeInternal {
+		lbPath := field.NewPath("spec", "controlPlaneConfig", "loadBalancer")
+		if lbCfg.ExistingPublicIPID != nil {
+			allErrs = append(allErrs, field.Forbidden(
+				lbPath.Child("existingPublicIPID"),
+				"an internal load balancer has no public IP",
+			))
+		}
+		if c.Spec.Network.VPCRef == nil || *c.Spec.Network.VPCRef == "" {
+			allErrs = append(allErrs, field.Required(
+				field.NewPath("spec", "network", "vpcRef"),
+				"vpcRef must be set for an internal load balancer",
+			))
 		}
 	}
 

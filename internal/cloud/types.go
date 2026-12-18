@@ -3,6 +3,8 @@
 
 package cloud
 
+import "fmt"
+
 // LoadBalancerStatus represents the lifecycle state of a load balancer.
 type LoadBalancerStatus string
 
@@ -24,10 +26,27 @@ type LoadBalancerCreateRequest struct {
 	// BackendNetwork configures the VPC and per-zone subnets for the LB.
 	// When nil, the LB uses the default bootstrap networking subnet.
 	BackendNetwork *LoadBalancerBackendNetwork
-	// StackType is the cluster's IP stack type. When "ipv6-only", the LB
-	// backend service uses ipProtocolSelection=IPv6 so the LB can reach
-	// backends that only have IPv6 addresses. The LB frontend is always IPv4.
+	// FrontendNetwork overrides the internal frontend subnets by zone.
+	FrontendNetwork map[string]string
+	// FrontendIPv6 selects IPv6 for the internal endpoint.
+	FrontendIPv6 bool
+	// Internal excludes ExistingPublicIPID.
+	Internal bool
+	// StackType selects the backend IP protocol.
 	StackType string
+}
+
+func (r *LoadBalancerCreateRequest) validate() error {
+	if !r.Internal {
+		return nil
+	}
+	if r.ExistingPublicIPID != "" {
+		return fmt.Errorf("an internal load balancer has no public IP, but existing public IP %q was given", r.ExistingPublicIPID)
+	}
+	if r.BackendNetwork == nil || r.BackendNetwork.VPCName == "" || len(r.BackendNetwork.SubnetNames) == 0 {
+		return fmt.Errorf("an internal load balancer needs a VPC and a subnet for each zone")
+	}
+	return nil
 }
 
 // LoadBalancerBackendNetwork configures the VPC and subnets for the LB backend.
@@ -44,11 +63,15 @@ type Backend struct {
 
 // LoadBalancer represents a load balancer and its associated sub-resources.
 type LoadBalancer struct {
-	Name     string
-	ID       string
-	Address  string             // Public IPv4 address allocated to the LB
-	Status   LoadBalancerStatus // Creating or Active
-	Backends []Backend
+	Name        string
+	ID          string
+	Address     string             // Control plane address, IPv4 as read from the cloud.
+	IPv6Address string             // IPv6 frontend address of an internal load balancer.
+	Internal    bool               // True for a private frontend.
+	Status      LoadBalancerStatus // Creating or Active
+	Reason      string             // Reason of the cloud Ready condition while not Active.
+	Message     string             // Message of the cloud Ready condition while not Active.
+	Backends    []Backend
 }
 
 // IsActive returns true when the load balancer has reached a usable state.

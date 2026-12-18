@@ -13,6 +13,9 @@ import (
 // assigns at creation; unlike the live UID it survives clusterctl move.
 const EvrocMachineOwnershipIDAnnotation = "evrocmachine.infrastructure.cluster.x-k8s.io/ownership-id"
 
+// EvrocMachineKind is the Kind for an EvrocMachine.
+const EvrocMachineKind = "EvrocMachine"
+
 // EvrocMachineSpec defines the desired state of EvrocMachine
 type EvrocMachineSpec struct {
 	// Project is the evroc project ID

@@ -7,6 +7,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// EvrocClusterTemplateKind is the Kind for an EvrocClusterTemplate.
+const EvrocClusterTemplateKind = "EvrocClusterTemplate"
+
 // EvrocClusterTemplateSpec defines the desired state of EvrocClusterTemplate
 type EvrocClusterTemplateSpec struct {
 	Template EvrocClusterTemplateResource `json:"template"`
