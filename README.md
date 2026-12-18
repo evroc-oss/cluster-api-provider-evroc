@@ -361,6 +361,44 @@ sed -E 's/\$\{([A-Z_]+):=[^}]*\}/${\1}/g' templates/cluster-template-minimal.yam
 >   | kubectl apply -f -
 > ```
 
+#### Internal control plane load balancer
+
+Set `scheme: Internal` at creation to use a private API endpoint. The default
+is `External`. Omit `existingPublicIPID` for internal load balancers.
+
+```yaml
+spec:
+  failureDomains: [a, b]
+  network:
+    vpcRef: my-vpc
+    subnetRefs: {a: my-subnet-a, b: my-subnet-b}
+  controlPlaneConfig:
+    loadBalancer:
+      scheme: Internal
+```
+
+- The load balancer covers the zones in `failureDomains`. They are fixed at
+  creation, so include every zone that will have nodes.
+- The management cluster must run in the same VPC, in one of those zones.
+- Control plane security groups must allow TCP 6443 from the subnets in
+  `subnetRefs`. The load balancer connects to the nodes from these subnets.
+- The endpoint is the load balancer's address in the first zone alphabetically,
+  and never changes. Clients in every covered zone can use it. It does not fail
+  over to another zone's address.
+
+By default, the load balancer takes its addresses from `subnetRefs`. To use
+separate subnets, set one per failure domain in the same VPC. To use an IPv6
+endpoint, set `frontendIPFamily`. It defaults to IPv4 unless the cluster is
+IPv6-only. Neither setting can be changed later.
+
+```yaml
+      frontendNetwork: {a: vip-a, b: vip-b}
+      frontendIPFamily: IPv6
+```
+
+For an IPv6-only frontend, use IPv6-only subnets in every zone. IPv6-only
+clusters also need IPv6 pod and service CIDRs and IPv6 security group rules.
+
 See [templates/](./templates/) for all flavor variables and defaults.
 
 ### 9) Monitor cluster creation

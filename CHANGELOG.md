@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-18
+
+### Added
+
+- Support internal control plane load balancers with separate frontend subnets and IPv6 endpoints. Their failure domains are fixed at cluster creation.
+- Kind constants exported from `api/v1beta1` (`EvrocClusterKind`, `EvrocMachineKind`, `EvrocClusterTemplateKind`, `EvrocMachineTemplateKind`), following core CAPI's precedent (`ClusterKind`), so consumers can build object references without recreating the strings.
+
+### Changed
+
+- Update `evroc-go-sdk` to v0.15.0. Building now requires Go 1.26.
+- The `LoadBalancerReady` condition now shows why a load balancer is not ready, with severity `Error` when provisioning failed.
+
 ## [0.10.0] - 2026-11-26
 
 ### Changed
@@ -360,7 +372,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [0.1.2]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.2
 [0.1.1]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.1
 
-[Unreleased]: https://github.com/evroc-oss/cluster-api-provider-evroc/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/evroc-oss/cluster-api-provider-evroc/compare/v0.11.0...HEAD
 [0.1.6]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.6
 [0.1.14]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.14
 [0.1.15]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.15
@@ -404,3 +416,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [0.8.1]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.8.1
 [0.9.0]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.9.0
 [0.10.0]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.10.0
+[0.11.0]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.11.0

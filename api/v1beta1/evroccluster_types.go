@@ -18,6 +18,9 @@ const DeleteCSIDisksAnnotation = "evroccluster.infrastructure.cluster.x-k8s.io/d
 // assigns at creation; unlike the live UID it survives clusterctl move.
 const EvrocClusterOwnershipIDAnnotation = "evroccluster.infrastructure.cluster.x-k8s.io/ownership-id"
 
+// EvrocClusterKind is the Kind for an EvrocCluster.
+const EvrocClusterKind = "EvrocCluster"
+
 // EvrocClusterSpec defines the desired state of EvrocCluster
 type EvrocClusterSpec struct {
 	// Project is the evroc project name
@@ -211,7 +214,7 @@ type NetworkSpec struct {
 	// When "dual-stack", VMs and pods get both IPv4 and IPv6 addresses.
 	// When "ipv6-only", VMs get only IPv6 addresses; the LB uses
 	// ipProtocolSelection to reach backends over IPv6.
-	// The control plane endpoint (load balancer frontend) is always IPv4.
+	// Internal load balancers can expose an IPv6 control plane endpoint.
 	// Defaults to "dual-stack" if not specified.
 	// +optional
 	// +kubebuilder:validation:Enum="ipv4-only";"dual-stack";"ipv6-only"
@@ -257,11 +260,42 @@ func (c *ControlPlaneConfig) GetLoadBalancer() *LoadBalancerConfig {
 	return c.LoadBalancer
 }
 
+// LoadBalancerScheme defines how clients reach the control plane load balancer.
+// +kubebuilder:validation:Enum=External;Internal
+type LoadBalancerScheme string
+
+const (
+	// LoadBalancerSchemeExternal exposes the load balancer on a public IP.
+	LoadBalancerSchemeExternal LoadBalancerScheme = "External"
+
+	// LoadBalancerSchemeInternal exposes the load balancer on private addresses
+	// in the cluster's VPC, with no public IP.
+	LoadBalancerSchemeInternal LoadBalancerScheme = "Internal"
+)
+
 // LoadBalancerConfig allows customizing the control plane load balancer.
 // A load balancer is always auto-created — this config overrides defaults.
 type LoadBalancerConfig struct {
+	// Scheme defaults to External and cannot change after cluster creation.
+	// Internal requires vpcRef. The endpoint uses the address of the first zone
+	// in lexicographic order.
+	// +optional
+	Scheme LoadBalancerScheme `json:"scheme,omitempty"`
+
+	// FrontendNetwork maps every failure domain to a frontend subnet in the cluster VPC.
+	// Defaults to the backend subnets. Internal only and immutable.
+	// +optional
+	FrontendNetwork map[string]string `json:"frontendNetwork,omitempty"`
+
+	// FrontendIPFamily selects the internal endpoint family. Defaults to IPv4
+	// except on IPv6-only clusters. Use IPv6-only frontend subnets to avoid IPv4 allocation.
+	// +kubebuilder:validation:Enum=IPv4;IPv6
+	// +optional
+	FrontendIPFamily string `json:"frontendIPFamily,omitempty"`
+
 	// ExistingPublicIPID references a pre-existing public IP to attach to the managed LB.
 	// If omitted, a new public IP is auto-created alongside the LB.
+	// Not allowed for an Internal load balancer.
 	// +optional
 	ExistingPublicIPID *string `json:"existingPublicIPID,omitempty"`
 
@@ -272,6 +306,14 @@ type LoadBalancerConfig struct {
 	// private IPs and does not belong here — open it via an inline security group instead.
 	// +optional
 	AdditionalPorts []int32 `json:"additionalPorts,omitempty"`
+}
+
+// GetScheme defaults to External when the configuration or scheme is unset.
+func (c *LoadBalancerConfig) GetScheme() LoadBalancerScheme {
+	if c == nil || c.Scheme == "" {
+		return LoadBalancerSchemeExternal
+	}
+	return c.Scheme
 }
 
 // ClusterSecurityGroupsConfig defines security groups by node role.

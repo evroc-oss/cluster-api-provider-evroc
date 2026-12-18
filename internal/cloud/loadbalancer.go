@@ -47,20 +47,28 @@ func (ls *LoadBalancerService) Create(ctx context.Context, request *LoadBalancer
 	lbc := ls.lbClient()
 	sdk := ls.client.SDKClient()
 
-	// 1. Resolve PublicIP — use existing or auto-create
-	ipName := request.ExistingPublicIPID
-	if ipName == "" {
-		ipName = ls.ipName(request.Name)
-		_, err := sdk.Networking().PublicIPs().Create(ctx,
-			networking.NewPublicIPBuilder(ipName).WithLabels(request.Labels).Build())
-		if err != nil && !isConflictError(err) {
-			return nil, fmt.Errorf("failed to create public IP for LB: %w", err)
-		}
+	if err := request.validate(); err != nil {
+		return nil, err
 	}
 
-	readyIP, err := sdk.Networking().PublicIPs().WaitForReady(ctx, ipName, 3*time.Minute)
-	if err != nil {
-		return nil, fmt.Errorf("public IP for LB never became ready: %w", err)
+	// 1. Allocate or reuse a public IP for external load balancers.
+	var publicIPRef string
+	if !request.Internal {
+		ipName := request.ExistingPublicIPID
+		if ipName == "" {
+			ipName = ls.ipName(request.Name)
+			_, err := sdk.Networking().PublicIPs().Create(ctx,
+				networking.NewPublicIPBuilder(ipName).WithLabels(request.Labels).Build())
+			if err != nil && !isConflictError(err) {
+				return nil, fmt.Errorf("failed to create public IP for LB: %w", err)
+			}
+		}
+
+		readyIP, err := sdk.Networking().PublicIPs().WaitForReady(ctx, ipName, 3*time.Minute)
+		if err != nil {
+			return nil, fmt.Errorf("public IP for LB never became ready: %w", err)
+		}
+		publicIPRef = string(readyIP.Ref())
 	}
 
 	// 2. Create BackendPool (starts empty — machines register later)
@@ -77,18 +85,14 @@ func (ls *LoadBalancerService) Create(ctx context.Context, request *LoadBalancer
 	}
 
 	// 3. Create BackendService with TCP health check on the backend port.
-	// For ipv6-only clusters, set ipProtocolSelection so the LB reaches
-	// backends over IPv6 (the LB frontend is always IPv4).
-	svcBuilder := loadbalancer.NewBackendServiceBuilder(svcName).
+	backendProtocol := backendIPProtocol(request.StackType)
+	svcReq := loadbalancer.NewBackendServiceBuilder(svcName).
 		WithPort(request.BackendPort).
 		WithBackendPoolRef(pool.Ref()).
 		WithTCPHealthCheck().
-		WithLabels(request.Labels)
-	svcReq := svcBuilder.Build()
-	if request.StackType == "ipv6-only" {
-		proto := lbtypes.IPv6
-		svcReq.Spec.IpProtocolSelection = &proto
-	}
+		WithIPProtocol(backendProtocol).
+		WithLabels(request.Labels).
+		Build()
 	svc, err := lbc.BackendServices().Create(ctx, svcReq)
 	if err != nil {
 		if !isConflictError(err) {
@@ -121,6 +125,7 @@ func (ls *LoadBalancerService) Create(ctx context.Context, request *LoadBalancer
 			WithPort(port).
 			WithBackendPoolRef(pool.Ref()).
 			WithTCPHealthCheck().
+			WithIPProtocol(backendProtocol).
 			WithLabels(request.Labels).
 			Create(ctx, lbc.BackendServices())
 		if extraErr != nil {
@@ -153,31 +158,34 @@ func (ls *LoadBalancerService) Create(ctx context.Context, request *LoadBalancer
 		})
 	}
 
-	// 6. Create LoadBalancer — refs the IP from step 1 and all routes
+	// 6. Create the load balancer with all listeners.
 	lbBuilder := loadbalancer.NewLoadBalancerBuilder(request.Name).
-		WithPublicIPRef(string(readyIP.Ref())).
 		WithListener(apiServerListener(request.Port, route.Ref())).
 		WithLabels(request.Labels)
+	if !request.Internal {
+		lbBuilder = lbBuilder.WithPublicIPRef(publicIPRef)
+	}
 	for _, listener := range additionalListeners {
 		lbBuilder = lbBuilder.WithListener(listener)
 	}
-	lbReq := lbBuilder.Build()
-
 	if request.BackendNetwork != nil {
-		bn := &lbtypes.LoadbalancerSpecBackendNetwork{
-			VpcRef: VPCRef(sdk, request.BackendNetwork.VPCName),
-		}
+		subnetRefs := make(map[string]string, len(request.BackendNetwork.SubnetNames))
 		for zone, subnetName := range request.BackendNetwork.SubnetNames {
-			bn.Subnets = append(bn.Subnets, struct {
-				SubnetRef string                                            `json:"subnetRef"`
-				Zone      lbtypes.LoadbalancerSpecBackendNetworkSubnetsZone `json:"zone"`
-			}{
-				SubnetRef: SubnetRef(sdk, subnetName),
-				Zone:      lbtypes.LoadbalancerSpecBackendNetworkSubnetsZone(zone),
-			})
+			subnetRefs[zone] = SubnetRef(sdk, subnetName)
 		}
-		lbReq.Spec.BackendNetwork = bn
+		vpcRef := VPCRef(sdk, request.BackendNetwork.VPCName)
+		lbBuilder = lbBuilder.WithBackendNetwork(vpcRef, subnetRefs)
+		if request.Internal {
+			if request.FrontendNetwork != nil {
+				subnetRefs = make(map[string]string, len(request.FrontendNetwork))
+				for zone, name := range request.FrontendNetwork {
+					subnetRefs[zone] = SubnetRef(sdk, name)
+				}
+			}
+			lbBuilder = lbBuilder.WithScheme(lbtypes.Internal).WithFrontendNetwork(vpcRef, subnetRefs)
+		}
 	}
+	lbReq := lbBuilder.Build()
 
 	_, err = lbc.LoadBalancers().Create(ctx, lbReq)
 	if err != nil && !isConflictError(err) {
@@ -458,9 +466,61 @@ func (ls *LoadBalancerService) WaitForDeleted(ctx context.Context, name string, 
 	return ls.lbClient().LoadBalancers().WaitForDeleted(ctx, name, timeout)
 }
 
-// buildLoadBalancer constructs a complete LoadBalancer from the cloud API by
-// fetching the LB and all sub-resources (PublicIP, BackendPool, BackendService,
-// L4Route). Status is only Active when the entire chain is ready.
+// backendIPProtocol selects IPv4 for dual-stack backends.
+func backendIPProtocol(stackType string) lbtypes.BackendserviceSpecIpProtocolSelection {
+	if stackType == "ipv6-only" {
+		return lbtypes.IPv6
+	}
+	return lbtypes.IPv4
+}
+
+// isInternal treats an omitted scheme as external.
+func isInternal(lb *lbtypes.Loadbalancer) bool {
+	return lb.Spec.Scheme != nil && *lb.Spec.Scheme == lbtypes.Internal
+}
+
+// notReadyReason returns the reason and message of the Ready condition.
+func notReadyReason(lb *lbtypes.Loadbalancer) (reason, message string) {
+	if lb.Status.Conditions == nil {
+		return "", ""
+	}
+	for _, c := range *lb.Status.Conditions {
+		if c.Type == "Ready" {
+			return c.Reason, c.Message
+		}
+	}
+	return "", ""
+}
+
+// Pick the first zone by name so allocation order cannot change the endpoint.
+func internalAddresses(lb *lbtypes.Loadbalancer) (ipv4, ipv6 string) {
+	frontend := lb.Spec.FrontendNetwork
+	status := lb.Status.Networking
+	if frontend == nil || len(frontend.Subnets) == 0 || status == nil || status.ZonalAddresses == nil {
+		return "", ""
+	}
+
+	zone := frontend.Subnets[0].Zone
+	for _, subnet := range frontend.Subnets[1:] {
+		zone = min(zone, subnet.Zone)
+	}
+
+	for _, addrs := range *status.ZonalAddresses {
+		if addrs.Zone != zone {
+			continue
+		}
+		if addrs.PrivateIPv4Address != nil {
+			ipv4 = *addrs.PrivateIPv4Address
+		}
+		if addrs.Ipv6Address != nil {
+			ipv6 = *addrs.Ipv6Address
+		}
+		break
+	}
+	return ipv4, ipv6
+}
+
+// buildLoadBalancer reads the frontend address and backend pool.
 func (ls *LoadBalancerService) buildLoadBalancer(ctx context.Context, name string) (*LoadBalancer, error) {
 	lbc := ls.lbClient()
 
@@ -470,20 +530,26 @@ func (ls *LoadBalancerService) buildLoadBalancer(ctx context.Context, name strin
 	}
 
 	lb := &LoadBalancer{
-		Name:   sdkLB.Metadata.Id,
-		ID:     sdkLB.Metadata.Uid.String(),
-		Status: LoadBalancerStatusCreating,
+		Name:     sdkLB.Metadata.Id,
+		ID:       sdkLB.Metadata.Uid.String(),
+		Internal: isInternal(sdkLB),
+		Status:   LoadBalancerStatusCreating,
 	}
 
 	if loadbalancer.IsReady(sdkLB) {
 		lb.Status = LoadBalancerStatusActive
+	} else {
+		lb.Reason, lb.Message = notReadyReason(sdkLB)
 	}
 
-	// Resolve IP address from the LB's publicIPRef
-	if ipName := evroc.NameFromRef(sdkLB.Spec.PublicIPRef); ipName != "" {
-		ip, err := ls.client.SDKClient().Networking().PublicIPs().Get(ctx, ipName)
-		if err == nil {
-			lb.Address = networking.GetPublicIPAddress(ip)
+	if lb.Internal {
+		lb.Address, lb.IPv6Address = internalAddresses(sdkLB)
+	} else if sdkLB.Spec.PublicIPRef != nil {
+		if ipName := evroc.NameFromRef(*sdkLB.Spec.PublicIPRef); ipName != "" {
+			ip, err := ls.client.SDKClient().Networking().PublicIPs().Get(ctx, ipName)
+			if err == nil {
+				lb.Address = networking.GetPublicIPAddress(ip)
+			}
 		}
 	}
 

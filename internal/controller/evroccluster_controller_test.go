@@ -111,7 +111,7 @@ func (m *mockHTTPTransport) RoundTrip(req *http.Request) (*http.Response, error)
 // stubSubnets answers subnet lookups for tests that don't care about them.
 func stubSubnets(m *mocks.MockClient) {
 	svc := new(mocks.MockSubnetService)
-	svc.On("Get", mock.Anything, mock.Anything).Return(&networkingtypes.Subnet{}, nil).Maybe()
+	svc.On("Get", mock.Anything, mock.Anything).Return(&networkingtypes.Subnet{Spec: networkingtypes.SubnetSpec{VpcRef: "my-vpc"}}, nil).Maybe()
 	m.On("Subnets").Return(svc).Maybe()
 }
 

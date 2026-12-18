@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +31,7 @@ import (
 
 	evroc "github.com/evroc-oss/evroc-go-sdk"
 	"github.com/evroc-oss/evroc-go-sdk/metrics"
+	networkingtypes "github.com/evroc-oss/evroc-go-sdk/types/networking"
 
 	infrav1 "github.com/evroc-oss/cluster-api-provider-evroc/api/v1beta1"
 	"github.com/evroc-oss/cluster-api-provider-evroc/internal/cloud"
@@ -257,8 +260,12 @@ func buildLoadBalancerCreateRequest(cluster *infrav1.EvrocCluster, resourceName 
 			req.ExistingPublicIPID = *lbCfg.ExistingPublicIPID
 		}
 		req.AdditionalPorts = lbCfg.AdditionalPorts
+		req.Internal = lbCfg.Scheme == infrav1.LoadBalancerSchemeInternal
+		if req.Internal {
+			req.FrontendNetwork = lbCfg.FrontendNetwork
+			req.FrontendIPv6 = internalIPv6(cluster)
+		}
 	}
-
 	req.StackType = resolveStackType(cluster)
 
 	if vpcName := resolveVPCName(cluster); vpcName != "" {
@@ -273,6 +280,113 @@ func buildLoadBalancerCreateRequest(cluster *infrav1.EvrocCluster, resourceName 
 	}
 
 	return req
+}
+
+func internalIPv6(cluster *infrav1.EvrocCluster) bool {
+	cfg := cluster.Spec.ControlPlaneConfig.GetLoadBalancer()
+	return resolveStackType(cluster) == stackTypeIPv6Only || (cfg != nil && cfg.FrontendIPFamily == "IPv6")
+}
+
+// Check the subnets before creating any resources, because the networks of a
+// load balancer cannot be changed.
+func validateInternalNetworks(
+	ctx context.Context,
+	project, region string,
+	req *cloud.LoadBalancerCreateRequest,
+	cloudClient cloud.ClientInterface,
+) error {
+	if req.BackendNetwork == nil {
+		return nil
+	}
+	vpc, err := networkNameInScope(req.BackendNetwork.VPCName, project, region, "virtualPrivateClouds")
+	if err != nil {
+		return fmt.Errorf("vpcRef: %w", err)
+	}
+	front := req.FrontendNetwork
+	if front == nil {
+		front = req.BackendNetwork.SubnetNames
+	} else if err := validateInternalSubnets(ctx, project, region, vpc, req.BackendNetwork.SubnetNames, true, cloudClient); err != nil {
+		return err
+	}
+	return validateInternalSubnets(ctx, project, region, vpc, front, req.FrontendIPv6, cloudClient)
+}
+
+// validateInternalSubnets checks that each subnet exists in its zone and the
+// VPC, and has IPv4 unless allowIPv6Only is set.
+func validateInternalSubnets(
+	ctx context.Context,
+	project, region, vpc string,
+	subnets map[string]string,
+	allowIPv6Only bool,
+	cloudClient cloud.ClientInterface,
+) error {
+	for _, zone := range slices.Sorted(maps.Keys(subnets)) {
+		name, err := networkNameInScope(subnets[zone], project, region, "subnets")
+		if err != nil {
+			return fmt.Errorf("subnet for zone %q: %w", zone, err)
+		}
+		subnet, err := cloudClient.Subnets().Get(ctx, name)
+		if err != nil {
+			return fmt.Errorf("failed to look up subnet %q in zone %q for the internal load balancer: %w", name, zone, err)
+		}
+		if got, err := networkNameInScope(subnet.Spec.VpcRef, project, region, "virtualPrivateClouds"); err != nil || got != vpc {
+			return fmt.Errorf("subnet %q for zone %q is in VPC %q, but the cluster uses VPC %q", name, zone, subnet.Spec.VpcRef, vpc)
+		}
+		if got := subnet.Spec.Placement.Zone; got != nil && *got != zone {
+			return fmt.Errorf("subnet %q is in zone %q, but the cluster uses it for zone %q", name, *got, zone)
+		}
+		if !allowIPv6Only && subnet.Spec.StackType == networkingtypes.SubnetSpecStackTypeIpv6Only {
+			return fmt.Errorf("subnet %q in zone %q is IPv6-only, set frontendIPFamily to IPv6 on dual-stack clusters or use spec.network.stackType %s",
+				name, zone, stackTypeIPv6Only)
+		}
+	}
+	return nil
+}
+
+// networkNameInScope accepts bare names and validates qualified references
+// before the SDK looks up a resource by name in the cluster project.
+func networkNameInScope(ref, project, region, collection string) (string, error) {
+	if !strings.Contains(ref, "/") {
+		return ref, nil
+	}
+	parts := strings.Split(ref, "/")
+	if len(parts) != 8 || parts[0] != "" || parts[1] != "networking" || parts[2] != "projects" ||
+		parts[4] != "regions" || parts[6] != collection || parts[7] == "" {
+		return "", fmt.Errorf("invalid network reference %q (expected %s)", ref, collection)
+	}
+	if parts[3] != project || parts[5] != region {
+		return "", fmt.Errorf("reference %q is outside the cluster's project %q and region %q", ref, project, region)
+	}
+	return parts[7], nil
+}
+
+// checkLoadBalancerScheme prevents adopting a public endpoint for a private cluster.
+func checkLoadBalancerScheme(cluster *infrav1.EvrocCluster, lb *cloud.LoadBalancer) error {
+	want := cluster.Spec.ControlPlaneConfig.GetLoadBalancer().GetScheme()
+	got := infrav1.LoadBalancerSchemeExternal
+	if lb.Internal {
+		got = infrav1.LoadBalancerSchemeInternal
+	}
+	if got != want {
+		return fmt.Errorf("load balancer %q already exists with scheme %s, but the cluster needs %s", lb.Name, got, want)
+	}
+	return nil
+}
+
+// loadBalancerNotReady describes why the load balancer is not usable yet.
+func loadBalancerNotReady(lb *cloud.LoadBalancer) (severity clusterv1.ConditionSeverity, reason, message string) {
+	if lb.Reason == "" {
+		return clusterv1.ConditionSeverityInfo, infrav1.LoadBalancerProvisioningReason, "Load balancer is being provisioned"
+	}
+	switch lb.Reason {
+	case "ProvisioningFailed":
+		severity = clusterv1.ConditionSeverityError
+	case "InternalProvisioningFailed": // an evroc-side error, which may clear up
+		severity = clusterv1.ConditionSeverityWarning
+	default:
+		severity = clusterv1.ConditionSeverityInfo
+	}
+	return severity, lb.Reason, lb.Message
 }
 
 // reconcileAutoCreatedLoadBalancer creates and manages a load balancer for the control plane endpoint.
@@ -295,6 +409,13 @@ func (r *EvrocClusterReconciler) reconcileAutoCreatedLoadBalancer(
 		// Not found — create.
 		log.Info("Creating managed LoadBalancer in cloud", "name", resourceName)
 		request := buildLoadBalancerCreateRequest(cluster, resourceName)
+		if request.Internal {
+			if err := validateInternalNetworks(ctx, cluster.Spec.Project, cluster.Spec.Region, request, cloudClient); err != nil {
+				setClusterCondition(cluster, infrav1.LoadBalancerReadyCondition, corev1.ConditionFalse, clusterv1.ConditionSeverityError,
+					infrav1.InvalidConfigurationReason, err.Error())
+				return ctrl.Result{}, err
+			}
+		}
 		lb, err = cloudClient.LoadBalancers().Create(ctx, request)
 		if err != nil {
 			return ctrl.Result{}, fmt.Errorf("failed to create load balancer: %w", err)
@@ -303,11 +424,21 @@ func (r *EvrocClusterReconciler) reconcileAutoCreatedLoadBalancer(
 		log.Info("Found existing managed LoadBalancer in cloud, will use it", "name", resourceName)
 	}
 
+	if err := checkLoadBalancerScheme(cluster, lb); err != nil {
+		setClusterCondition(cluster, infrav1.LoadBalancerReadyCondition, corev1.ConditionFalse, clusterv1.ConditionSeverityError,
+			infrav1.InvalidConfigurationReason, err.Error())
+		return ctrl.Result{}, err
+	}
+
+	if lb.Internal && internalIPv6(cluster) {
+		lb.Address = lb.IPv6Address
+	}
+
 	// Wait for LB to be active and have an address.
 	if lb.Address == "" || !lb.IsActive() {
 		log.Info("Waiting for LoadBalancer to become active", "name", resourceName, "status", lb.Status)
-		setClusterCondition(cluster, infrav1.LoadBalancerReadyCondition, corev1.ConditionFalse, clusterv1.ConditionSeverityInfo,
-			infrav1.LoadBalancerProvisioningReason, "Load balancer is being provisioned")
+		severity, reason, message := loadBalancerNotReady(lb)
+		setClusterCondition(cluster, infrav1.LoadBalancerReadyCondition, corev1.ConditionFalse, severity, reason, message)
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	}
 
@@ -697,9 +828,11 @@ func (r *EvrocClusterReconciler) cleanupLB(ctx context.Context, cluster *infrav1
 		return nil, fmt.Errorf("resolving load balancer name for cleanup: %w", err)
 	}
 
+	// Only delete public IPs allocated by this provider.
 	deletePublicIP := true
 	if lbCfg := cluster.Spec.ControlPlaneConfig.GetLoadBalancer(); lbCfg != nil &&
-		lbCfg.ExistingPublicIPID != nil && *lbCfg.ExistingPublicIPID != "" {
+		(lbCfg.Scheme == infrav1.LoadBalancerSchemeInternal ||
+			lbCfg.ExistingPublicIPID != nil && *lbCfg.ExistingPublicIPID != "") {
 		deletePublicIP = false
 	}
 	log.FromContext(ctx).Info("Deleting LoadBalancer", "id", lbName)
@@ -1011,6 +1144,9 @@ func resolveSubnetCIDRs(
 	}
 	return cidrs
 }
+
+// stackTypeIPv6Only is the NetworkSpec.StackType of a cluster without IPv4.
+const stackTypeIPv6Only = "ipv6-only"
 
 // resolveStackType returns the cluster's stack type, defaulting to dual-stack
 // when unset (matches the kubebuilder default on NetworkSpec.StackType).
