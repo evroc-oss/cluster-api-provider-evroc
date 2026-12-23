@@ -43,8 +43,8 @@ github.com/evanphx/json-patch v5.7.0+incompatible h1:vgGkfT/9f8zE6tvSCe74nfpAVDQ
 github.com/evanphx/json-patch v5.7.0+incompatible/go.mod h1:50XU6AFN0ol/bzJsmQLiYLvXMP4fmwYFNcr97nuDLSk=
 github.com/evanphx/json-patch/v5 v5.9.11 h1:/8HVnzMq13/3x9TPvjG08wUGqBTmZBsCWzjTM0wiaDU=
 github.com/evanphx/json-patch/v5 v5.9.11/go.mod h1:3j+LviiESTElxA4p3EMKAB9HXj3/XEtnUf6OZxqIQTM=
-github.com/evroc-oss/evroc-go-sdk v0.15.0 h1:DOga2t2AQtgbqZ59yC63O8K34sVeO8Mr6pnzTkUS75g=
-github.com/evroc-oss/evroc-go-sdk v0.15.0/go.mod h1:t2LLKgk2i6NH4BMdloaeTBfYYpZx65uN0lNgseP9ATI=
+github.com/evroc-oss/evroc-go-sdk v0.15.1 h1:0CjaxwIk4G7xsVRpBKkAHxlyR4uxmpsAFTtyweHFQUM=
+github.com/evroc-oss/evroc-go-sdk v0.15.1/go.mod h1:t2LLKgk2i6NH4BMdloaeTBfYYpZx65uN0lNgseP9ATI=
 github.com/felixge/httpsnoop v1.0.4 h1:NFTV2Zj1bL4mc9sqWACXbQFVBBg2W3GPvqp8/ESS2Wg=
 github.com/felixge/httpsnoop v1.0.4/go.mod h1:m8KPJKqk1gH5J9DgRY2ASl2lWCfGKXixSwevea8zH2U=
 github.com/fsnotify/fsnotify v1.9.0 h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S9k=

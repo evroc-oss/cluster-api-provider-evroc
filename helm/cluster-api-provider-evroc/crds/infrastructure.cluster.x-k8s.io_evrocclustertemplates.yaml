@@ -89,6 +89,9 @@ spec:
                               existingPublicIPID:
                                 description: |-
                                   ExistingPublicIPID references a pre-existing public IP to attach to the managed LB.
+                                  Either its fully-qualified ID
+                                  (/networking/projects/<project>/regions/<region>/publicIPs/<name>) or
+                                  its bare name within the cluster's project and region is accepted.
                                   If omitted, a new public IP is auto-created alongside the LB.
                                   Not allowed for an Internal load balancer.
                                 type: string
