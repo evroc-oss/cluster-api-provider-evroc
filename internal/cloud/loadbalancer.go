@@ -25,8 +25,19 @@ func (ls *LoadBalancerService) lbClient() *loadbalancer.Client {
 	return ls.client.SDKClient().LoadBalancer()
 }
 
-func (ls *LoadBalancerService) ipName(lbName string) string    { return lbName + "-ip" }
-func (ls *LoadBalancerService) poolName(lbName string) string  { return lbName + "-pool" }
+func (ls *LoadBalancerService) ipName(lbName string) string   { return lbName + "-ip" }
+func (ls *LoadBalancerService) poolName(lbName string) string { return lbName + "-pool" }
+
+// ipNameFor returns the bare public IP name a load balancer with the given
+// name fronts with: the managed name derived from the load balancer's, or
+// the name within an existing public IP reference — the public IP lookups
+// take bare names, while ExistingPublicIPID carries a full reference.
+func (ls *LoadBalancerService) ipNameFor(lbName, existingPublicIPRef string) string {
+	if existingPublicIPRef == "" {
+		return ls.ipName(lbName)
+	}
+	return evroc.NameFromRef(existingPublicIPRef)
+}
 func (ls *LoadBalancerService) svcName(lbName string) string   { return lbName + "-svc" }
 func (ls *LoadBalancerService) routeName(lbName string) string { return lbName + "-route" }
 
@@ -54,9 +65,8 @@ func (ls *LoadBalancerService) Create(ctx context.Context, request *LoadBalancer
 	// 1. Allocate or reuse a public IP for external load balancers.
 	var publicIPRef string
 	if !request.Internal {
-		ipName := request.ExistingPublicIPID
-		if ipName == "" {
-			ipName = ls.ipName(request.Name)
+		ipName := ls.ipNameFor(request.Name, request.ExistingPublicIPID)
+		if request.ExistingPublicIPID == "" {
 			_, err := sdk.Networking().PublicIPs().Create(ctx,
 				networking.NewPublicIPBuilder(ipName).WithLabels(request.Labels).Build())
 			if err != nil && !isConflictError(err) {

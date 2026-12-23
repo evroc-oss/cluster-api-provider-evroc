@@ -87,8 +87,8 @@ func TestSecurityGroupsEqual(t *testing.T) {
 }
 
 func TestSdkOpts(t *testing.T) {
-	t.Run("nil metrics manager returns empty options", func(t *testing.T) {
+	t.Run("nil metrics manager returns only the User-Agent option", func(t *testing.T) {
 		opts := sdkOpts(nil)
-		assert.Empty(t, opts)
+		assert.Len(t, opts, 1)
 	})
 }

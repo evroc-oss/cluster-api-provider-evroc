@@ -17,11 +17,15 @@ const (
 // The cloud layer transparently creates all required sub-resources
 // (PublicIP, BackendPool, BackendService, L4Route, LoadBalancer).
 type LoadBalancerCreateRequest struct {
-	Name               string
-	Port               int32   // Frontend listener port (e.g. 6443)
-	BackendPort        int32   // Backend port forwarded to VMs (e.g. 6443)
-	AdditionalPorts    []int32 // Additional ports to forward (e.g. 9345 for RKE2 supervisor)
-	ExistingPublicIPID string  // If set, use this pre-existing IP instead of auto-creating one
+	Name            string
+	Port            int32   // Frontend listener port (e.g. 6443)
+	BackendPort     int32   // Backend port forwarded to VMs (e.g. 6443)
+	AdditionalPorts []int32 // Additional ports to forward (e.g. 9345 for RKE2 supervisor)
+	// ExistingPublicIPID, if set, fronts the load balancer with this
+	// pre-existing public IP instead of auto-creating one. Either its
+	// fully-qualified ID or its bare name is accepted; the load balancer
+	// references whichever the public IP lookup resolved to.
+	ExistingPublicIPID string
 	Labels             map[string]string
 	// BackendNetwork configures the VPC and per-zone subnets for the LB.
 	// When nil, the LB uses the default bootstrap networking subnet.

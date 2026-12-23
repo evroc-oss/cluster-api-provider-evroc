@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-21
+
+### Added
+
+- Send `cluster-api-provider-evroc/<version>` as the User-Agent on evroc API requests.
+
+### Changed
+
+- Upgrade the evroc Go SDK to v0.15.1.
+
+### Fixed
+
+- Fix bug where attaching a pre-existing public IP via  fully-qualified ID in the `EvrocCluster.spec.controlPlaneConfig.loadBalancer.existingPublicIPID` field did not work.
+
 ## [0.11.0] - 2026-12-18
 
 ### Added
@@ -372,7 +386,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [0.1.2]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.2
 [0.1.1]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.1
 
-[Unreleased]: https://github.com/evroc-oss/cluster-api-provider-evroc/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/evroc-oss/cluster-api-provider-evroc/compare/v0.11.1...HEAD
 [0.1.6]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.6
 [0.1.14]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.14
 [0.1.15]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.1.15
@@ -417,3 +431,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [0.9.0]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.9.0
 [0.10.0]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.10.0
 [0.11.0]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.11.0
+[0.11.1]: https://github.com/evroc-oss/cluster-api-provider-evroc/releases/tag/v0.11.1

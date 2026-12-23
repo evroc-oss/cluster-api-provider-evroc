@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/evroc-oss/cluster-api-provider-evroc/internal/diskimage"
+	"github.com/evroc-oss/cluster-api-provider-evroc/pkg/version"
 	evroc "github.com/evroc-oss/evroc-go-sdk"
 	"github.com/evroc-oss/evroc-go-sdk/compute"
 	"github.com/evroc-oss/evroc-go-sdk/config"
@@ -59,12 +60,13 @@ func (c *Client) Close() {
 	c.client.Close()
 }
 
-// sdkOpts returns evroc.Option slice with metrics if a manager is provided.
+// sdkOpts returns evroc.Option slice with the User-Agent, plus metrics if a manager is provided.
 func sdkOpts(m *metrics.Manager) []evroc.Option {
+	opts := []evroc.Option{evroc.WithUserAgent("cluster-api-provider-evroc/" + version.Version)}
 	if m != nil {
-		return []evroc.Option{evroc.WithMetrics(m)}
+		opts = append(opts, evroc.WithMetrics(m))
 	}
-	return nil
+	return opts
 }
 
 // NewClientFromConfig creates a new evroc cloud client from explicit configuration.
